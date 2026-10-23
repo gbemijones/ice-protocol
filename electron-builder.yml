@@ -1,0 +1,13 @@
+appId: com.iceprotocol.app
+productName: The Ice Protocol
+directories:
+  output: dist
+files:
+  - out/**
+mac:
+  target: dmg
+  extendInfo:
+    LSUIElement: true
+    NSMicrophoneUsageDescription: Transcribes your side of the call.
+    NSAudioCaptureUsageDescription: Transcribes the other side of the call.
+    NSScreenCaptureUsageDescription: Captures call audio and screenshots for coding questions.
