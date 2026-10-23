@@ -1,8 +1,9 @@
-import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, systemPreferences, Tray } from 'electron'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { answer, extractCv, notes, solveScreenshot, type AnswerInput } from './claude'
 import { Transcriber } from './deepgram'
+import { publish, startCompanion } from './companion'
 
 // macOS < 14.2 has no CoreAudio Tap, which Electron 39+ uses for loopback by default:
 // the system-audio track arrives 'ended'. Force the ScreenCaptureKit path instead.
@@ -16,6 +17,27 @@ if (process.platform === 'darwin' && (maj < 14 || (maj === 14 && min < 2))) {
 let win: BrowserWindow
 let current: { abort(): void } | null = null
 let stt: Transcriber | null = null
+let tray: Tray | null = null
+
+const toggleOverlay = () => (win.isVisible() ? win.hide() : win.showInactive())
+// Runs with a user gesture: getDisplayMedia refuses to start without one.
+const toggleListen = () => win.webContents.executeJavaScript('window.iceToggleListen?.()', true)
+
+// Menu-bar icon: the app has no Dock icon, so this is how you reach it without hotkeys.
+function createTray() {
+  tray = new Tray(nativeImage.createEmpty())
+  tray.setTitle('❄')
+  tray.setToolTip('The Ice Protocol')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Show / hide overlay', accelerator: 'CommandOrControl+Shift+H', click: toggleOverlay },
+    { label: 'Start / pause listening', accelerator: 'CommandOrControl+Shift+L', click: () => { win.showInactive(); toggleListen() } },
+    { label: 'Phone view…', click: () => { win.show(); win.webContents.send('hotkey', 'phone') } },
+    { type: 'separator' },
+    { label: 'Open sessions folder', click: async () => { const d = join(app.getPath('userData'), 'sessions'); await mkdir(d, { recursive: true }); shell.openPath(d) } },
+    { type: 'separator' },
+    { label: 'Quit The Ice Protocol', accelerator: 'CommandOrControl+Shift+Q', click: () => app.quit() },
+  ]))
+}
 
 function createWindow() {
   const { width } = screen.getPrimaryDisplay().workAreaSize
@@ -34,12 +56,13 @@ function createWindow() {
 }
 
 // Streams one Claude reply to the renderer. A new request cancels the one in flight.
-function stream(id: string, start: (onText: (t: string) => void) => { abort(): void; done: Promise<unknown> }) {
+function stream(id: string, question: string, kind: 'voice' | 'screen', start: (onText: (t: string) => void) => { abort(): void; done: Promise<unknown> }) {
   current?.abort()
-  const s = start(t => win.webContents.send('answer:chunk', id, t))
+  publish({ type: 'answer', id, question, kind })
+  const s = start(t => { win.webContents.send('answer:chunk', id, t); publish({ type: 'chunk', id, text: t }) })
   current = s
   s.done
-    .then(() => win.webContents.send('answer:done', id))
+    .then(() => { win.webContents.send('answer:done', id); publish({ type: 'done', id }) })
     .catch(e => { if (current === s) win.webContents.send('answer:error', id, String(e?.message ?? e)) })
 }
 
@@ -93,6 +116,7 @@ app.whenReady().then(() => {
   })
 
   createWindow()
+  createTray()
 
   ipcMain.handle('config', () => ({
     hasDeepgram: !!import.meta.env.MAIN_VITE_DEEPGRAM_API_KEY,
@@ -103,27 +127,30 @@ app.whenReady().then(() => {
   }))
   ipcMain.on('open-privacy', (_e, pane: 'ScreenCapture' | 'Microphone') =>
     shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${pane}`))
+  // Electron doesn't trigger the macOS mic prompt by itself; ask explicitly.
+  ipcMain.handle('ask-mic', () => systemPreferences.askForMediaAccess('microphone'))
   ipcMain.on('stt:start', (_e, language: string) => {
     stt?.stop()
     stt = new Transcriber(import.meta.env.MAIN_VITE_DEEPGRAM_API_KEY ?? '', language, {
       interim: (sp, t) => win.webContents.send('stt:interim', sp, t),
-      final: (sp, t) => win.webContents.send('stt:final', sp, t, Date.now()),
+      final: (sp, t) => { win.webContents.send('stt:final', sp, t, Date.now()); publish({ type: 'line', sp, text: t }) },
       status: (s, d) => win.webContents.send('stt:status', s, d),
     })
   })
   ipcMain.on('stt:audio', (_e, pcm: ArrayBuffer) => stt?.send(pcm))
   ipcMain.on('stt:stop', () => { stt?.stop(); stt = null })
-  ipcMain.on('answer', (_e, id: string, input: AnswerInput) => stream(id, t => answer(input, t)))
+  ipcMain.on('answer', (_e, id: string, input: AnswerInput) => stream(id, input.question ?? '', 'voice', t => answer(input, t)))
   ipcMain.on('screenshot', async (_e, id: string, input: AnswerInput) => {
     try {
       const jpeg = await screenshotJpeg()
-      stream(id, t => solveScreenshot(input, jpeg, t))
+      stream(id, '', 'screen', t => solveScreenshot(input, jpeg, t))
     } catch (e) {
       win.webContents.send('answer:error', id, `Screenshot failed: ${String(e)}`)
     }
   })
   ipcMain.on('cancel', () => { current?.abort(); current = null })
   ipcMain.handle('extract-cv', (_e, pdfBase64: string) => extractCv(pdfBase64))
+  ipcMain.handle('companion', () => startCompanion(() => win.webContents.send('hotkey', 'answer')))
   ipcMain.handle('read-link', (_e, url: string) => readLink(url))
   const sessionsDir = join(app.getPath('userData'), 'sessions')
   ipcMain.handle('end-session', async (_e, input: AnswerInput, save: boolean) => {
@@ -144,11 +171,10 @@ app.whenReady().then(() => {
   ipcMain.on('quit', () => app.quit())
 
   const keys: Record<string, () => void> = {
-    'CommandOrControl+Shift+H': () => (win.isVisible() ? win.hide() : win.showInactive()),
+    'CommandOrControl+Shift+H': toggleOverlay,
     'CommandOrControl+Shift+Return': () => win.webContents.send('hotkey', 'answer'),
     'CommandOrControl+Shift+S': () => win.webContents.send('hotkey', 'screenshot'),
-    // Runs with a user gesture: getDisplayMedia refuses to start without one.
-    'CommandOrControl+Shift+L': () => win.webContents.executeJavaScript('window.iceToggleListen?.()', true),
+    'CommandOrControl+Shift+L': toggleListen,
     'CommandOrControl+Shift+Q': () => app.quit(),
   }
   for (const [k, fn] of Object.entries(keys)) {

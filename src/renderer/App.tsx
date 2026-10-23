@@ -38,6 +38,15 @@ export function App() {
   const [interim, setInterim] = useState<Record<Speaker, string>>({ Them: '', You: '' })
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [call, setCall] = useState('')
+  const [phone, setPhone] = useState<{ url: string; qr: string } | { error: string } | null>(null)
+
+  async function openPhone() {
+    try { setPhone(await window.ice.companion()) } catch (e) { setPhone({ error: `Phone view failed: ${String(e)}` }) }
+  }
+  function togglePhone() {
+    if (phone) setPhone(null)   // hides the panel; the phone stays connected
+    else openPhone()
+  }
 
   // Callbacks registered once read the latest values through refs.
   const settingsRef = useRef(settings); settingsRef.current = settings
@@ -82,7 +91,7 @@ export function App() {
       window.ice.onError((id, err) => {
         if (answerer.current.accepts(id)) setAnswer(a => a && a.id === id ? { ...a, done: true, error: err } : a)
       }),
-      window.ice.onHotkey(k => (k === 'answer' ? answerNow() : solveScreen())),
+      window.ice.onHotkey(k => (k === 'answer' ? answerNow() : k === 'screenshot' ? solveScreen() : openPhone())),
       window.ice.onCall(setCall),
     ]
     window.iceToggleListen = () => (listeningRef.current ? stop() : start())
@@ -135,6 +144,9 @@ export function App() {
     heard.current = { them: 0, you: 0, start: Date.now() }
     const c = new Capture()
     try {
+      if (!(await window.ice.askMic())) {
+        throw new Error('Microphone access denied. Turn on The Ice Protocol in System Settings › Privacy & Security › Microphone, then restart it.')
+      }
       window.ice.sttStart(settingsRef.current.language)
       await c.start(
         pcm => window.ice.sttAudio(pcm),
@@ -176,8 +188,24 @@ export function App() {
         {view !== 'setup'
           ? <button className="ghost" onClick={() => setView('setup')} disabled={listening} title={listening ? 'Stop listening first' : ''}>Setup</button>
           : <button className="ghost" onClick={() => setView('live')}>Live</button>}
+        <button className="ghost" onClick={togglePhone} title="Show answers on your phone">📱</button>
         <button className="ghost" onClick={() => window.ice.quit()} title="Quit (⌘⇧Q)">✕</button>
       </header>
+      {phone && (
+        <div className="phone row">
+          {'error' in phone
+            ? <span className="bad small">{phone.error}</span>
+            : <>
+                <img src={phone.qr} alt="QR code for the phone view" width={110} height={110} />
+                <div className="small grow">
+                  <b>Phone view</b>
+                  <p className="muted" style={{ margin: '4px 0' }}>Scan with your phone on the same Wi-Fi. Answers stream there too, so you can hide this overlay (⌘⇧H) before sharing your entire screen.</p>
+                  <code className="url">{phone.url}</code>
+                  <p className="muted" style={{ margin: '4px 0 0' }}>Keep the link private: it shows your transcript and answers.</p>
+                </div>
+              </>}
+        </div>
+      )}
       {call && !listening && (
         <div className="banner row">
           <span className="grow">📞 {call}</span>

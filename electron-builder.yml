@@ -5,7 +5,12 @@ directories:
 files:
   - out/**
 mac:
+  icon: build/icon.png
   target: dmg
+  # Signed afterwards by scripts/sign.sh with a stable local certificate, so
+  # mic/screen permissions survive rebuilds (ad-hoc signatures change every build).
+  identity: null
+  hardenedRuntime: false
   extendInfo:
     LSUIElement: true
     NSMicrophoneUsageDescription: Transcribes your side of the call.

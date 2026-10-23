@@ -14,6 +14,7 @@ const api = {
   config: (): Promise<Config> => ipcRenderer.invoke('config'),
   openPrivacy: (pane: 'ScreenCapture' | 'Microphone') => ipcRenderer.send('open-privacy', pane),
 
+  askMic: (): Promise<boolean> => ipcRenderer.invoke('ask-mic'),
   sttStart: (language: string) => ipcRenderer.send('stt:start', language),
   sttAudio: (pcm: ArrayBuffer) => ipcRenderer.send('stt:audio', pcm),
   sttStop: () => ipcRenderer.send('stt:stop'),
@@ -28,12 +29,13 @@ const api = {
   endSession: (input: unknown, save: boolean): Promise<{ file: string; notes: string }> => ipcRenderer.invoke('end-session', input, save),
   deleteSession: (file: string): Promise<void> => ipcRenderer.invoke('delete-session', file),
   openSessions: () => ipcRenderer.send('open-sessions'),
+  companion: (): Promise<{ url: string; qr: string; clients: number }> => ipcRenderer.invoke('companion'),
   readLink: (url: string): Promise<{ title: string; text: string }> => ipcRenderer.invoke('read-link', url),
   quit: () => ipcRenderer.send('quit'),
   onChunk: (fn: (id: string, t: string) => void) => on('answer:chunk', fn),
   onDone: (fn: (id: string) => void) => on('answer:done', fn),
   onError: (fn: (id: string, err: string) => void) => on('answer:error', fn),
-  onHotkey: (fn: (k: 'answer' | 'screenshot') => void) => on('hotkey', fn),
+  onHotkey: (fn: (k: 'answer' | 'screenshot' | 'phone') => void) => on('hotkey', fn),
   onCall: (fn: (windowName: string) => void) => on('call', fn),
 }
 

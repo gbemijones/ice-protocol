@@ -17,12 +17,14 @@ npm run build && npx electron .
 ## Install as an app
 
 ```bash
-npm run dist:mac    # → dist/The Ice Protocol-0.1.0.dmg (Intel x64)
+sh scripts/setup-signing.sh   # once: local code-signing certificate in .signing/ (git-ignored)
+npm run install:mac           # build, sign, copy to /Applications
+npm run dist:mac              # same build as a .dmg in dist/
 ```
 
-- **The build contains your API keys** (read from `.env` at build time). Don't share the `.dmg`.
-- It is unsigned. The first time, right-click the app, choose **Open**, then confirm.
-- The installed app asks for its own Screen Recording and Microphone permission. Grant both, then reopen it.
+- macOS ties Microphone and Screen Recording permissions to the signing certificate. The local certificate is the same for every build, so you grant permissions once. It lives in a private keychain file, not your login keychain, and no system trust settings change.
+- The app runs from the ❄ menu-bar icon (it has no Dock icon). The Desktop shortcut opens it.
+- **The build contains your API keys** (read from `.env` at build time). Don't share the app or the `.dmg`.
 
 ## Permissions (macOS)
 
@@ -49,16 +51,22 @@ npm run dist:mac    # → dist/The Ice Protocol-0.1.0.dmg (Intel x64)
 5. In a coding round, press ⌘⇧S. The overlay turns invisible for the capture, and the approach, code and complexity stream in.
 6. Press **End call** for notes: a summary, each question with a verdict on how you answered, what to improve, and next steps. With **Save sessions** on, they are saved with the transcript as Markdown (**Open sessions folder**). **Delete** removes a saved session.
 
-## Screen-share check
+## Phone view
 
-`setContentProtection` hides the overlay from macOS `screencapture`, but Electron's own capture API still sees it (measured: 1996/2000 test pixels captured). Check each app you use, and keep this table current:
+Click 📱 in the overlay and scan the QR code with your phone (same Wi-Fi). Answers, the latest transcript lines and an **Answer now** button appear on the phone. A phone is never part of a screen share, so hide the overlay (⌘⇧H) before sharing your entire screen.
 
-| App | Share type | Overlay hidden? |
+- The link holds a random token that changes each time the app starts. Without it the server answers 404. Anyone with the link on your network can read the transcript, so keep it private.
+- The first time, macOS may ask whether to accept incoming connections. Allow it, or the phone can't connect.
+- The phone follows the same rule as the overlay: only the latest answer shows, and a cancelled answer's text never appears.
+
+## Screen-share results
+
+`setContentProtection` hides the overlay from macOS `screencapture`, but ScreenCaptureKit, which Zoom, Chrome and Electron use, still captures it on macOS 13.7.8 (measured: 1996/2000 test pixels). The app can't change what another app's entire-screen capture includes.
+
+| Share type | Overlay visible to others? | What to do |
 |---|---|---|
-| Zoom | Entire screen | ? |
-| Zoom | Window | ? |
-| Google Meet (Chrome) | Entire screen | ? |
-| Microsoft Teams | Entire screen | ? |
+| Entire screen | **Yes** (tested) | Use the phone view and hide the overlay with ⌘⇧H |
+| A single window or tab | No: the overlay isn't a tab or window you can pick | Safe |
 
 ## Milestone 1 test
 

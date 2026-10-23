@@ -10,15 +10,19 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
     "test": "node src/renderer/question.test.mts && node src/renderer/answerer.test.mts",
-    "dist:mac": "npm run build && electron-builder --mac"
+    "dist:mac": "npm run pack:mac && electron-builder --mac dmg --prepackaged \"dist/mac/The Ice Protocol.app\"",
+    "install:mac": "npm run pack:mac && rm -rf \"/Applications/The Ice Protocol.app\" && ditto \"dist/mac/The Ice Protocol.app\" \"/Applications/The Ice Protocol.app\"",
+    "pack:mac": "npm run build && electron-builder --mac --dir && sh scripts/sign.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.2.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "electron": "45.0.0",
