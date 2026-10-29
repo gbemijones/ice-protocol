@@ -142,16 +142,18 @@ app.whenReady().then(() => {
         else if (isEcho(t, recentThem())) return
         win.webContents.send('stt:interim', sp, t)
       },
-      final: (sp, t) => {
+      final: (sp, t, spokenAt) => {
         if (sp === 'Them') { them.push({ t, at: Date.now() }); themInterim = '' }
         else if (isEcho(t, recentThem())) { win.webContents.send('stt:interim', sp, ''); return }
-        win.webContents.send('stt:final', sp, t, Date.now())
-        publish({ type: 'line', sp, text: t })
+        win.webContents.send('stt:final', sp, t, Date.now(), spokenAt)   // renderer labels it and publishes to the phone
       },
       status: (s, d) => win.webContents.send('stt:status', s, d),
     })
   })
+  ipcMain.on('publish-line', (_e, sp: 'Them' | 'You', text: string) => publish({ type: 'line', sp, text }))
+  ipcMain.on('publish-phase', (_e, phase: 'listen' | 'answer') => publish({ type: 'phase', phase }))
   ipcMain.on('stt:audio', (_e, pcm: ArrayBuffer) => stt?.send(pcm))
+  ipcMain.on('stt:cut', (_e, at: number) => stt?.cut(at))
   ipcMain.on('stt:stop', () => { stt?.stop(); stt = null })
   ipcMain.on('answer', (_e, id: string, input: AnswerInput) => stream(id, input.question ?? '', 'voice', t => answer(input, t)))
   ipcMain.on('screenshot', async (_e, id: string, input: AnswerInput) => {

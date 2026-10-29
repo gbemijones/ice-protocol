@@ -15,11 +15,13 @@ export type Event =
   | { type: 'chunk'; id: string; text: string }
   | { type: 'done'; id: string }
   | { type: 'line'; sp: 'Them' | 'You'; text: string }
+  | { type: 'phase'; phase: 'listen' | 'answer' }
 
 const token = randomBytes(4).toString('hex')
 const clients = new Set<ServerResponse>()
 let answer: { id: string; question: string; kind: string; text: string; done: boolean } | null = null
 const lines: { sp: string; text: string }[] = []
+let phase: 'listen' | 'answer' = 'listen'
 let info: { url: string; qr: string } | null = null
 let onAnswerNow: () => void = () => {}
 
@@ -28,6 +30,7 @@ export function publish(e: Event) {
   else if (e.type === 'chunk' && answer?.id === e.id) answer.text += e.text
   else if (e.type === 'done' && answer?.id === e.id) answer.done = true
   else if (e.type === 'line') { lines.push({ sp: e.sp, text: e.text }); if (lines.length > 12) lines.shift() }
+  else if (e.type === 'phase') phase = e.phase
   const msg = `data: ${JSON.stringify(e)}\n\n`
   for (const c of clients) c.write(msg)
 }
@@ -49,7 +52,7 @@ export async function startCompanion(answerNow: () => void): Promise<{ url: stri
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(PAGE)
       } else if (action === 'events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
-        res.write(`data: ${JSON.stringify({ type: 'snapshot', answer, lines })}\n\n`)
+        res.write(`data: ${JSON.stringify({ type: 'snapshot', answer, lines, phase })}\n\n`)
         clients.add(res)
         const ping = setInterval(() => res.write(': ping\n\n'), 15000)
         req.on('close', () => { clients.delete(res); clearInterval(ping) })
@@ -120,6 +123,11 @@ const PAGE = `<!doctype html>
     $('q').textContent = a.kind === 'screen' ? 'Solving what’s on screen…' : (a.question ? '“' + a.question + '”' : '')
     render()
   }
+  // Same switch as the overlay: listening -> "Answer now", answering -> "Next question".
+  function setPhase(p) {
+    $('now').textContent = p === 'answer' ? 'Next question' : 'Answer now'
+    $('status').textContent = p === 'answer' ? 'Live · your turn' : 'Live · listening to them'
+  }
   function addLine(l) {
     const d = document.createElement('div'); const b = document.createElement('b')
     b.textContent = l.sp + ' '; b.className = l.sp; d.append(b, document.createTextNode(l.text))
@@ -130,7 +138,8 @@ const PAGE = `<!doctype html>
   es.onerror = () => $('status').textContent = 'Reconnecting…'
   es.onmessage = m => {
     const e = JSON.parse(m.data)
-    if (e.type === 'snapshot') { if (e.answer) setAnswer(e.answer); $('lines').textContent = ''; e.lines.forEach(addLine) }
+    if (e.type === 'snapshot') { if (e.answer) setAnswer(e.answer); $('lines').textContent = ''; e.lines.forEach(addLine); setPhase(e.phase) }
+    else if (e.type === 'phase') setPhase(e.phase)
     else if (e.type === 'answer') setAnswer({ ...e, text: '' })
     else if (e.type === 'chunk' && e.id === cur) { text += e.text; render() }   // stale ids ignored
     else if (e.type === 'line') addLine(e)

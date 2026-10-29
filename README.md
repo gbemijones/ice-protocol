@@ -14,6 +14,8 @@ npm run build && npx electron .
 
 `npm run dev` also works (hot reload). Tests: `npm test`. Types: `npm run typecheck`.
 
+**Interview simulator:** `npm run build && npm run sim` plays a 4-question interview through the speakers with two voices, presses the switch the instant each speaker stops (worst case), and checks that every answer used only its own question and every sentence got the right label. It plays audio out loud and takes about 90 s. Run it after any change to transcription or the switch.
+
 ## Install as an app
 
 ```bash
@@ -38,7 +40,7 @@ npm run dist:mac              # same build as a .dmg in dist/
 |---|---|
 | ⌘⇧H | Hide / show overlay |
 | ⌘⇧L | Start / stop listening |
-| ⌘⇧↩ | Answer the last question now |
+| ⌘⇧↩ | Manual: switch between listening and your turn (answers when switching to your turn). Automatic: answer the last question now |
 | ⌘⇧S | Screenshot the screen and solve it |
 | ⌘⇧Q | Quit |
 
@@ -46,7 +48,8 @@ npm run dist:mac              # same build as a .dmg in dist/
 
 1. Fill in **Setup**: upload your CV (PDF or text), add any extra accomplishments, add **links** (portfolio, LinkedIn, GitHub), and add instructions such as the role and company. Each link is opened in a hidden window and its text is used as evidence, like the CV. Pages behind a login come back nearly empty; paste their text into Extra accomplishments instead.
 2. Join the call. When a Zoom, Meet, Teams or Webex window opens, a banner offers **Start listening**. Or press ⌘⇧L.
-3. When they ask a question, the key points and an answer stream in. ⚠ marks a detail your CV doesn't support, so adjust it before you say it.
+3. **Manual switch (default).** While they talk, the big button says *Listening to them*. When they finish asking, press **⌘⇧↩** (or the button, or **Answer now** on the phone). The app answers everything they said since the last switch, and labels what you say next as **You**. Press ⌘⇧↩ again for the next question. Labels come from the switch, not from the audio, so a mic that also hears the speakers can't mix the two of you up. *Automatic* mode (Setup › Mode) works out who is talking from the two audio channels instead and needs headphones.
+   The key points and an answer stream in. ⚠ marks a detail your CV doesn't support, so adjust it before you say it.
 4. If they keep talking within 3 s, the answer is regenerated for the full question. The timer shows how long it took from the end of the question to the first answer text.
 5. In a coding round, press ⌘⇧S. The overlay turns invisible for the capture, and the approach, code and complexity stream in.
 6. Press **End call** for notes: a summary, each question with a verdict on how you answered, what to improve, and next steps. With **Save sessions** on, they are saved with the transcript as Markdown (**Open sessions folder**). **Delete** removes a saved session.

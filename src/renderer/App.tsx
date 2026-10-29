@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Capture, type Levels } from './audio'
 import { Answerer, type Kind } from './answerer'
+import { Turns, type Phase } from './turns'
 import { isQuestion } from './question'
 import type { Config } from '../preload/index'
 
@@ -8,13 +9,13 @@ type Speaker = 'Them' | 'You'
 type Model = 'claude-haiku-5-5' | 'claude-opus-5-5'
 interface Line { sp: Speaker; text: string; at: number }
 interface Link { url: string; title: string; text: string }
-interface Settings { cv: string; cvName: string; extra: string; links: Link[]; instructions: string; language: string; model: Model; auto: boolean; save: boolean }
+interface Settings { cv: string; cvName: string; extra: string; links: Link[]; instructions: string; language: string; model: Model; mode: 'manual' | 'auto'; auto: boolean; save: boolean }
 interface Answer { id: string; question: string; kind: Kind; text: string; t0: number; latency?: number; done: boolean; error?: string }
 type Notes = { notes: string; file: string } | { loading: true } | { error: string }
 
 const SILENT = 0.0005   // RMS below this = no real samples
 const SILENT_MS = 6000
-const DEFAULTS: Settings = { cv: '', cvName: '', extra: '', links: [], instructions: '', language: 'en', model: 'claude-haiku-5-5', auto: true, save: true }
+const DEFAULTS: Settings = { cv: '', cvName: '', extra: '', links: [], instructions: '', language: 'en', model: 'claude-haiku-5-5', mode: 'manual', auto: true, save: true }
 
 // Settings are a per-machine convenience; the app works without storage.
 function load(): Settings {
@@ -38,6 +39,8 @@ export function App() {
   const [interim, setInterim] = useState<Record<Speaker, string>>({ Them: '', You: '' })
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [call, setCall] = useState('')
+  const [phase, setPhase] = useState<Phase>('listen')
+  const turns = useRef(new Turns())
   const [phone, setPhone] = useState<{ url: string; qr: string } | { error: string } | null>(null)
 
   async function openPhone() {
@@ -70,16 +73,40 @@ export function App() {
       settings.auto,
     )
   }
-  answerer.current.auto = settings.auto
+  answerer.current.auto = settings.mode === 'auto' && settings.auto
+
+  const manual = () => settingsRef.current.mode === 'manual'
+  // Lines are kept in spoken order: a late-arriving sentence slots in where it was said.
+  const show = (sp: Speaker, text: string, at: number) => {
+    setLines(l => [...l, { sp, text, at }].sort((a, b) => a.at - b.at))
+    window.ice.publishLine(sp, text)
+  }
+  const switchedAt = useRef(0)
+  const answerTimer = useRef<number | null>(null)
 
   useEffect(() => {
     window.ice.config().then(setCfg)
     const offs = [
       window.ice.onSttStatus((s, d) => setStt({ s, d })),
-      window.ice.onInterim((sp, text) => setInterim(i => ({ ...i, [sp]: text }))),
-      window.ice.onFinal((sp, text, at) => {
+      window.ice.onInterim((sp, text) => {
+        // Manual: the switch says who is talking, whichever channel heard it.
+        if (manual()) { const who = turns.current.phase === 'listen' ? 'Them' : 'You'; setInterim({ Them: '', You: '', [who]: text }) }
+        else setInterim(i => ({ ...i, [sp]: text }))
+      }),
+      window.ice.onFinal((sp, text, at, spokenAt) => {
+        if (manual()) {
+          setInterim({ Them: '', You: '' })
+          const line = turns.current.heard(text, spokenAt)
+          if (!line) return
+          show(line.sp, line.text, line.at)
+          // Part of the question arrived after the switch: answer the full question again.
+          if (turns.current.isLateQuestionPart(line) && answerTimer.current === null) {
+            answerer.current.trigger(turns.current.question(), switchedAt.current)
+          }
+          return
+        }
         setInterim(i => ({ ...i, [sp]: '' }))
-        setLines(l => [...l, { sp, text, at }])
+        show(sp, text, at)
         if (sp === 'Them') answerer.current.onThemFinal(text, at)
       }),
       // Drop anything not for the live answer: a cancelled stream's chunks can still arrive.
@@ -113,7 +140,24 @@ export function App() {
     return () => clearInterval(t)
   }, [listening])
 
+  // Manual: flips listen <-> answer; going to "answer" answers what they said since the last flip.
   function answerNow() {
+    if (manual()) {
+      const now = Date.now()
+      const phase = turns.current.toggle(now)
+      setPhase(phase)
+      window.ice.publishPhase(phase)
+      window.ice.sttCut(now)   // split any sentence at the press, and flush what's buffered
+      if (phase === 'answer') {
+        // Their last words are still being transcribed: give them a moment, then answer.
+        switchedAt.current = now
+        answerTimer.current = window.setTimeout(() => {
+          answerTimer.current = null
+          answerer.current.trigger(turns.current.question(), now)
+        }, 700)
+      }
+      return
+    }
     const lastThem = [...linesRef.current].reverse().find(l => l.sp === 'Them')
     answerer.current.trigger(lastThem?.text ?? '', Date.now())
   }
@@ -142,6 +186,7 @@ export function App() {
     if (listeningRef.current) return
     setError(''); setView('live'); setSilent({ them: false, you: false })
     heard.current = { them: 0, you: 0, start: Date.now() }
+    turns.current.reset(); setPhase('listen'); window.ice.publishPhase('listen')
     const c = new Capture()
     try {
       if (!(await window.ice.askMic())) {
@@ -156,6 +201,7 @@ export function App() {
           if (l.you > SILENT) heard.current.you = now
           setLevels(l)
         },
+        settingsRef.current.mode === 'auto',   // mic ducking only matters when labels come from the audio
       )
       cap.current = c
       setListening(true)
@@ -213,7 +259,7 @@ export function App() {
         </div>
       )}
       {view === 'setup' && <Setup cfg={cfg} s={settings} set={setSettings} onStart={start} />}
-      {view === 'live' && <Live {...{ settings, setSettings, listening, start, stop, endCall, error, levels, silent, stt, lines, interim, answer, answerNow, solveScreen }} />}
+      {view === 'live' && <Live {...{ settings, setSettings, listening, start, stop, endCall, error, levels, silent, stt, lines, interim, answer, answerNow, solveScreen, phase }} />}
       {view === 'notes' && notes && <NotesView notes={notes} onDelete={async f => { await window.ice.deleteSession(f); setNotes(n => n && 'notes' in n ? { ...n, file: '' } : n) }} onNew={newCall} />}
     </div>
   )
@@ -280,7 +326,12 @@ function Setup({ cfg, s, set, onStart }: { cfg: Config | null; s: Settings; set:
             <option value="claude-haiku-5-5">Haiku 5.5 (fast)</option>
             <option value="claude-opus-5-5">Opus 5.5 (best)</option>
           </select>
-          <label className="small row"><input type="checkbox" checked={s.auto} onChange={e => set({ auto: e.target.checked })} /> Auto-answer</label>
+          <label className="small muted">Mode</label>
+          <select value={s.mode} onChange={e => set({ mode: e.target.value as Settings['mode'] })} title="Manual: you press ⌘⇧↩ when they finish asking. Automatic: the app works out who is talking (needs headphones).">
+            <option value="manual">Manual switch (⌘⇧↩)</option>
+            <option value="auto">Automatic (headphones)</option>
+          </select>
+          {s.mode === 'auto' && <label className="small row"><input type="checkbox" checked={s.auto} onChange={e => set({ auto: e.target.checked })} /> Auto-answer</label>}
           <label className="small row" title="Saves the transcript and AI notes as Markdown when you end a call"><input type="checkbox" checked={s.save} onChange={e => set({ save: e.target.checked })} /> Save sessions</label>
           <button className="ghost small" onClick={() => window.ice.openSessions()}>Open sessions folder</button>
         </div>
@@ -294,7 +345,7 @@ interface LiveProps {
   settings: Settings; setSettings: (p: Partial<Settings>) => void
   listening: boolean; start: () => void; stop: () => void; endCall: () => void; solveScreen: () => void; error: string
   levels: Levels; silent: { them: boolean; you: boolean }; stt: { s: string; d?: string }
-  lines: Line[]; interim: Record<Speaker, string>; answer: Answer | null; answerNow: () => void
+  lines: Line[]; interim: Record<Speaker, string>; answer: Answer | null; answerNow: () => void; phase: Phase
 }
 
 function Live(p: LiveProps) {
@@ -312,19 +363,26 @@ function Live(p: LiveProps) {
         <button className="ghost small" onClick={p.endCall} disabled={!p.lines.length} title="Stop and write call notes">End call</button>
       </div>
       <div className="row small">
-        <label className="row muted"><input type="checkbox" checked={p.settings.auto} onChange={e => p.setSettings({ auto: e.target.checked })} /> Auto</label>
+        {p.settings.mode === 'auto' && <label className="row muted"><input type="checkbox" checked={p.settings.auto} onChange={e => p.setSettings({ auto: e.target.checked })} /> Auto</label>}
         <span className="muted">{p.settings.model === 'claude-opus-5-5' ? 'Opus' : 'Haiku'}</span>
         <span className="grow" />
         {p.answer?.latency != null && <span className={p.answer.latency <= 2000 ? 'ok' : 'warn'} title="Question end to first answer text">{(p.answer.latency / 1000).toFixed(1)}s</span>}
         <button className="ghost small" onClick={p.solveScreen} title="Screenshot the screen and solve what's on it">Solve screen ⌘⇧S</button>
-        <button className="small" onClick={p.answerNow}>Answer ⌘⇧↩</button>
+        {p.settings.mode === 'auto' && <button className="small" onClick={p.answerNow}>Answer ⌘⇧↩</button>}
       </div>
+      {p.settings.mode === 'manual' && (
+        <button className={`switch switch-${p.phase}`} onClick={p.answerNow}>
+          {p.phase === 'listen'
+            ? <><b>🎧 Listening to them</b><span>Press ⌘⇧↩ when they finish asking</span></>
+            : <><b>🗣 Your turn</b><span>Press ⌘⇧↩ for the next question</span></>}
+        </button>
+      )}
       {p.error && <p className="bad small">{p.error}</p>}
       {p.listening && p.silent.them && <p className="warn small">No call audio yet. Is the call playing on this Mac? If the Them meter never moves, check Screen &amp; System Audio Recording.</p>}
       {p.listening && p.silent.you && <p className="warn small">No mic audio yet. Check System Settings › Privacy › Microphone.</p>}
 
       <section className="answer">
-        {!p.answer && <p className="muted small">{p.settings.auto ? 'Answers appear when they ask a question.' : 'Press ⌘⇧↩ to answer the last question.'}</p>}
+        {!p.answer && <p className="muted small">{p.settings.mode === 'manual' ? 'Press ⌘⇧↩ when they finish asking. The answer appears here.' : p.settings.auto ? 'Answers appear when they ask a question.' : 'Press ⌘⇧↩ to answer the last question.'}</p>}
         {p.answer && (<>
           {p.answer.kind === 'screen'
             ? <p className="q small muted">Solving what's on screen…</p>

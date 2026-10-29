@@ -9,10 +9,11 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node src/renderer/question.test.mts && node src/renderer/answerer.test.mts && node src/shared/echo.test.mts",
+    "test": "node src/renderer/question.test.mts && node src/renderer/answerer.test.mts && node src/shared/echo.test.mts && node src/renderer/turns.test.mts",
     "dist:mac": "npm run pack:mac && electron-builder --mac dmg --prepackaged \"dist/mac/The Ice Protocol.app\"",
     "install:mac": "npm run pack:mac && rm -rf \"/Applications/The Ice Protocol.app\" && ditto \"dist/mac/The Ice Protocol.app\" \"/Applications/The Ice Protocol.app\"",
-    "pack:mac": "npm run build && electron-builder --mac --dir && sh scripts/sign.sh"
+    "pack:mac": "npm run build && electron-builder --mac --dir && sh scripts/sign.sh",
+    "sim": "node scripts/interview-sim.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.2.0",

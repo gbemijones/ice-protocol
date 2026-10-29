@@ -56,6 +56,8 @@ Evidence (most important rule):
 - If a sentence needs a specific detail the background does not contain, start that sentence with "⚠ " so the user knows to adjust it. Any invented number, method, stakeholder or outcome without "⚠ " is a failure.
 - Don't add time phrases ("last year", "recently") unless the background's dates support them. Today is ${new Date().toISOString().slice(0, 10)}.
 
+The question comes from live speech recognition, so it may have dropped or wrong words. Work out what they most likely asked and answer that. Never comment on the transcript, the recognition, or your own process: everything you write is either a key point or something the user says.
+
 Reply in the language the question was asked in.
 
 User's instructions:

@@ -15,11 +15,14 @@ const api = {
   openPrivacy: (pane: 'ScreenCapture' | 'Microphone') => ipcRenderer.send('open-privacy', pane),
 
   askMic: (): Promise<boolean> => ipcRenderer.invoke('ask-mic'),
+  publishLine: (sp: Speaker, text: string) => ipcRenderer.send('publish-line', sp, text),
+  publishPhase: (phase: 'listen' | 'answer') => ipcRenderer.send('publish-phase', phase),
   sttStart: (language: string) => ipcRenderer.send('stt:start', language),
   sttAudio: (pcm: ArrayBuffer) => ipcRenderer.send('stt:audio', pcm),
   sttStop: () => ipcRenderer.send('stt:stop'),
   onInterim: (fn: (sp: Speaker, text: string) => void) => on('stt:interim', fn),
-  onFinal: (fn: (sp: Speaker, text: string, at: number) => void) => on('stt:final', fn),
+  onFinal: (fn: (sp: Speaker, text: string, at: number, spokenAt: number) => void) => on('stt:final', fn),
+  sttCut: (at: number) => ipcRenderer.send('stt:cut', at),
   onSttStatus: (fn: (s: string, detail?: string) => void) => on('stt:status', fn),
 
   answer: (id: string, input: unknown) => ipcRenderer.send('answer', id, input),
