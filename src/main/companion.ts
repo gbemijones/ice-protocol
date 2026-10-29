@@ -16,15 +16,17 @@ export type Event =
   | { type: 'done'; id: string }
   | { type: 'line'; sp: 'Them' | 'You'; text: string }
   | { type: 'phase'; phase: 'listen' | 'answer' | 'off' }
+  | { type: 'desktop'; shown: boolean }
 
 const token = randomBytes(4).toString('hex')
 const clients = new Set<ServerResponse>()
 let answer: { id: string; question: string; kind: string; text: string; done: boolean } | null = null
 const lines: { sp: string; text: string }[] = []
 let phase: 'listen' | 'answer' | 'off' = 'off'
+let desktop = true
 let info: { url: string; qr: string } | null = null
-let onAnswerNow: () => void = () => {}
-let onPhone: () => void = () => {}
+interface Handlers { answerNow(): void; desktop(show: boolean): void; phones(n: number): void }
+let h: Handlers = { answerNow() {}, desktop() {}, phones() {} }
 
 export const phoneConnected = () => clients.size > 0
 
@@ -34,6 +36,7 @@ export function publish(e: Event) {
   else if (e.type === 'done' && answer?.id === e.id) answer.done = true
   else if (e.type === 'line') { lines.push({ sp: e.sp, text: e.text }); if (lines.length > 12) lines.shift() }
   else if (e.type === 'phase') phase = e.phase
+  else if (e.type === 'desktop') desktop = e.shown
   const msg = `data: ${JSON.stringify(e)}\n\n`
   for (const c of clients) c.write(msg)
 }
@@ -45,10 +48,9 @@ function lanIp(): string {
   return '127.0.0.1'
 }
 
-// onConnect runs each time a phone opens the page (the Mac hides its overlay then).
-export async function startCompanion(answerNow: () => void, onConnect: () => void): Promise<{ url: string; qr: string; clients: number }> {
-  onAnswerNow = answerNow
-  onPhone = onConnect
+// The phone's switch shows or hides the desktop overlay; phones() reports how many are connected.
+export async function startCompanion(handlers: Handlers): Promise<{ url: string; qr: string; clients: number }> {
+  h = handlers
   if (!info) {
     const server = createServer((req, res) => {
       const [, t, action] = (req.url ?? '').split('?')[0].split('/')
@@ -57,21 +59,26 @@ export async function startCompanion(answerNow: () => void, onConnect: () => voi
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(PAGE)
       } else if (action === 'events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
-        res.write(`data: ${JSON.stringify({ type: 'snapshot', answer, lines, phase })}\n\n`)
+        res.write(`data: ${JSON.stringify({ type: 'snapshot', answer, lines, phase, desktop })}\n\n`)
         clients.add(res)
-        onPhone()
+        h.phones(clients.size)
         const ping = setInterval(() => res.write(': ping\n\n'), 15000)
-        req.on('close', () => { clients.delete(res); clearInterval(ping) })
+        req.on('close', () => { clients.delete(res); clearInterval(ping); h.phones(clients.size) })
       } else if (action === 'answer' && req.method === 'POST') {
-        onAnswerNow()
+        h.answerNow()
+        res.writeHead(204).end()
+      } else if ((action === 'show' || action === 'hide') && req.method === 'POST') {
+        h.desktop(action === 'show')
         res.writeHead(204).end()
       } else {
         res.writeHead(404).end()
       }
     })
     const port = await new Promise<number>((resolve, reject) => {
-      server.once('error', () => server.listen(0, '0.0.0.0', () => resolve((server.address() as { port: number }).port)))
-      server.listen(47800, '0.0.0.0', () => resolve(47800))
+      // Report the port actually bound: when 47800 is taken, the fallback must not hand out 47800.
+      server.once('listening', () => resolve((server.address() as { port: number }).port))
+      server.once('error', () => server.listen(0, '0.0.0.0'))   // 47800 taken: any free port
+      server.listen(47800, '0.0.0.0')
       setTimeout(() => reject(new Error('Companion server did not start')), 5000)
     })
     const url = `http://${lanIp()}:${port}/${token}`
@@ -97,10 +104,13 @@ const PAGE = `<!doctype html>
   pre { background:rgba(0,0,0,.4); border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; font:13px/1.45 ui-monospace,Menlo,monospace }
   #lines { margin-top:18px; border-top:1px solid var(--border); padding-top:10px; font-size:13px; color:var(--muted) }
   #lines b { color:var(--ice) } #lines b.You { color:#4ade80 }
-  button { position:fixed; left:16px; right:16px; bottom:calc(16px + env(safe-area-inset-bottom)); padding:16px; font:600 17px system-ui;
+  #desk { float:right; margin:-4px 0 0 8px; padding:6px 10px; font:600 13px system-ui; color:var(--text);
+          background:transparent; border:1px solid var(--border); border-radius:10px }
+  #now { position:fixed; left:16px; right:16px; bottom:calc(16px + env(safe-area-inset-bottom)); padding:16px; font:600 17px system-ui;
            color:var(--text); background:rgba(125,211,252,.25); border:1px solid rgba(125,211,252,.5); border-radius:14px }
 </style></head>
 <body>
+<button id="desk" hidden></button>
 <div id="status">Connecting…</div>
 <p id="q"></p>
 <div id="answer"><p style="color:var(--muted)">Answers appear here.</p></div>
@@ -134,6 +144,12 @@ const PAGE = `<!doctype html>
     $('now').textContent = p === 'answer' ? 'Next question' : 'Answer now'
     $('status').textContent = p === 'answer' ? 'Live · your turn' : p === 'listen' ? 'Live · listening to them' : 'Not listening · press ⌘⇧L on your Mac'
   }
+  // Switch for the Mac's overlay: hide it before sharing your entire screen, show it to use the Mac.
+  let desk = true
+  function setDesktop(shown) {
+    desk = shown; $('desk').hidden = false
+    $('desk').textContent = shown ? '🖥 Hide from desktop' : '🖥 Show on desktop'
+  }
   function addLine(l) {
     const d = document.createElement('div'); const b = document.createElement('b')
     b.textContent = l.sp + ' '; b.className = l.sp; d.append(b, document.createTextNode(l.text))
@@ -144,12 +160,14 @@ const PAGE = `<!doctype html>
   es.onerror = () => $('status').textContent = 'Reconnecting…'
   es.onmessage = m => {
     const e = JSON.parse(m.data)
-    if (e.type === 'snapshot') { if (e.answer) setAnswer(e.answer); $('lines').textContent = ''; e.lines.forEach(addLine); setPhase(e.phase) }
+    if (e.type === 'snapshot') { if (e.answer) setAnswer(e.answer); $('lines').textContent = ''; e.lines.forEach(addLine); setPhase(e.phase); setDesktop(e.desktop) }
     else if (e.type === 'phase') setPhase(e.phase)
+    else if (e.type === 'desktop') setDesktop(e.shown)
     else if (e.type === 'answer') setAnswer({ ...e, text: '' })
     else if (e.type === 'chunk' && e.id === cur) { text += e.text; render() }   // stale ids ignored
     else if (e.type === 'line') addLine(e)
   }
   $('now').onclick = () => fetch(location.pathname + '/answer', { method: 'POST' })
+  $('desk').onclick = () => fetch(location.pathname + (desk ? '/hide' : '/show'), { method: 'POST' })
 </script>
 </body></html>`

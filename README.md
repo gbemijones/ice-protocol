@@ -56,7 +56,7 @@ npm run dist:mac              # same build as a .dmg in dist/
 
 ## Phone view
 
-Click 📱 in the overlay and scan the QR code with your phone (same Wi-Fi). Answers, the latest transcript lines and an **Answer now** button appear on the phone. When the phone connects, the overlay leaves your Mac's screen, so an entire-screen share or recording can't show it. It stays hidden if the phone drops; ⌘⇧H or the menu-bar ❄ brings it back. Start and pause listening with ⌘⇧L; the phone says *Not listening* while the Mac isn't capturing.
+Click 📱 in the overlay and scan the QR code with your phone (same Wi-Fi). Answers, the latest transcript lines and an **Answer now** button appear on the phone. Once the phone connects, press **📱 Go live on phone** in the overlay to take the overlay off your Mac's screen, so an entire-screen share or recording can't show it. The phone's **🖥 Show on desktop** / **Hide from desktop** switch moves it back and forth (⌘⇧H and the menu-bar ❄ work too). Nothing moves it on its own: a phone that locks or reconnects never puts the overlay back on screen. Start and pause listening with ⌘⇧L; the phone says *Not listening* while the Mac isn't capturing.
 
 - The link holds a random token that changes each time the app starts. Without it the server answers 404. Anyone with the link on your network can read the transcript, so keep it private.
 - The first time, macOS may ask whether to accept incoming connections. Allow it, or the phone can't connect.
@@ -68,7 +68,7 @@ Click 📱 in the overlay and scan the QR code with your phone (same Wi-Fi). Ans
 
 | Share type | Overlay visible to others? | What to do |
 |---|---|---|
-| Entire screen | **Yes** (tested) | Use the phone view: the overlay hides itself when the phone connects |
+| Entire screen | **Yes** (tested) | Use the phone view and press **Go live on phone** before sharing |
 | A single window or tab | No: the overlay isn't a tab or window you can pick | Safe |
 
 ## Milestone 1 test

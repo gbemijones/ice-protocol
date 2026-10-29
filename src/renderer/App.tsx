@@ -42,6 +42,7 @@ export function App() {
   const [phase, setPhase] = useState<Phase>('listen')
   const turns = useRef(new Turns())
   const [phone, setPhone] = useState<{ url: string; qr: string } | { error: string } | null>(null)
+  const [phones, setPhones] = useState(0)   // phones connected to the phone view
 
   async function openPhone() {
     try { setPhone(await window.ice.companion()) } catch (e) { setPhone({ error: `Phone view failed: ${String(e)}` }) }
@@ -120,6 +121,7 @@ export function App() {
       }),
       window.ice.onHotkey(k => (k === 'answer' ? answerNow() : k === 'screenshot' ? solveScreen() : openPhone())),
       window.ice.onCall(setCall),
+      window.ice.onPhones(setPhones),
     ]
     window.iceToggleListen = () => (listeningRef.current ? stop() : start())
     // Release capture on quit/reload so macOS isn't left holding a dead stream.
@@ -236,10 +238,12 @@ export function App() {
         {view !== 'setup'
           ? <button className="ghost" onClick={() => setView('setup')} disabled={listening} title={listening ? 'Stop listening first' : ''}>Setup</button>
           : <button className="ghost" onClick={() => setView('live')}>Live</button>}
-        <button className="ghost" onClick={togglePhone} title="Show answers on your phone">📱</button>
+        {phones > 0
+          ? <button onClick={() => window.ice.hideOverlay()} title="Hide this overlay; answers keep showing on your phone. Bring it back from the phone, ⌘⇧H or the menu-bar ❄.">📱 Go live on phone</button>
+          : <button className="ghost" onClick={togglePhone} title="Show answers on your phone">📱</button>}
         <button className="ghost" onClick={() => window.ice.quit()} title="Quit (⌘⇧Q)">✕</button>
       </header>
-      {phone && (
+      {phone && !phones && (
         <div className="phone row">
           {'error' in phone
             ? <span className="bad small">{phone.error}</span>
@@ -247,7 +251,7 @@ export function App() {
                 <img src={phone.qr} alt="QR code for the phone view" width={110} height={110} />
                 <div className="small grow">
                   <b>Phone view</b>
-                  <p className="muted" style={{ margin: '4px 0' }}>Scan with your phone on the same Wi-Fi. When it connects, this overlay leaves your screen so an entire-screen share can't show it. ⌘⇧H brings it back.</p>
+                  <p className="muted" style={{ margin: '4px 0' }}>Scan with your phone on the same Wi-Fi. Then press "Go live on phone" to take this overlay off your screen before sharing your entire screen.</p>
                   <code className="url">{phone.url}</code>
                   <p className="muted" style={{ margin: '4px 0 0' }}>Keep the link private: it shows your transcript and answers.</p>
                 </div>

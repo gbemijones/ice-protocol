@@ -33,6 +33,8 @@ const api = {
   deleteSession: (file: string): Promise<void> => ipcRenderer.invoke('delete-session', file),
   openSessions: () => ipcRenderer.send('open-sessions'),
   companion: (): Promise<{ url: string; qr: string; clients: number }> => ipcRenderer.invoke('companion'),
+  onPhones: (fn: (n: number) => void) => on('phones', fn),
+  hideOverlay: () => ipcRenderer.send('hide-overlay'),
   readLink: (url: string): Promise<{ title: string; text: string }> => ipcRenderer.invoke('read-link', url),
   quit: () => ipcRenderer.send('quit'),
   onChunk: (fn: (id: string, t: string) => void) => on('answer:chunk', fn),

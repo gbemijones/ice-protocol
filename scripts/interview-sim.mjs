@@ -1,8 +1,9 @@
 // Interview simulator for the manual switch. Plays a scripted interview through
 // the speakers (so the mic hears both voices, like a laptop without headphones),
 // presses the switch the instant each speaker finishes (worst case), then checks
-// every answer and transcript label. Runs in phone mode: a phone client connects
-// first, so the overlay is hidden for the whole call, as in a real screen share.
+// every answer and transcript label. Runs in phone mode: a phone client connects,
+// "Go live on phone" hides the overlay for the whole call (as before a real screen
+// share), and the phone's "Show on desktop" switch brings it back at the end.
 //
 //   npm run build && npm run sim
 //
@@ -77,13 +78,18 @@ async function finish(code) {
 await connect()
 await js(`localStorage.setItem('ice:settings', JSON.stringify({ cv: ${JSON.stringify(CV)}, cvName: 'sim-cv.txt', links: [], mode: 'manual', model: 'claude-haiku-5-5', save: false, language: 'en' })); location.reload()`)
 await sleep(2500)
-// Phone connects before listening starts: the overlay must hide, and capture must still start.
-const shownBefore = overlayOnScreen()
+// Phone connects (the overlay stays put), then "Go live on phone" hides it before listening
+// starts: capture must still start with the overlay hidden.
 const phoneUrl = (await js(`window.ice.companion().then(c => c.url)`))
 const phone = { text: '', res: await fetch(`${phoneUrl}/events`) }
 ;(async () => { const dec = new TextDecoder(); for await (const b of phone.res.body) phone.text += dec.decode(b) })().catch(() => {})
+const desktopShown = () => phone.text.split('\n').filter(l => l.startsWith('data:')).map(l => JSON.parse(l.slice(5)))
+  .reduce((d, e) => (e.type === 'snapshot' ? e.desktop : e.type === 'desktop' ? e.shown : d), null)
 await sleep(1000)
-const shownAfter = overlayOnScreen()
+const onConnect = overlayOnScreen()
+await click('Go live on phone')
+await sleep(1000)
+const afterGoLive = { screen: overlayOnScreen(), phone: desktopShown() }
 await click('Start listening')
 for (let i = 0; i < 40 && (await js(`document.querySelector('.live .row span')?.title`)) !== 'live'; i++) await sleep(500)
 const err = await js(`document.querySelector('.bad')?.textContent ?? ''`)
@@ -102,13 +108,18 @@ for (const [q, a] of SCRIPT) {
   await click('Your turn')                         // back to listening the moment you stop
 }
 await sleep(4000)
+await fetch(`${phoneUrl}/show`, { method: 'POST' })   // the phone's "Show on desktop"
+await sleep(1000)
+const afterShow = { screen: overlayOnScreen(), phone: desktopShown() }
 const lines = await js(`[...document.querySelectorAll('.feed .line:not(.interim)')].map(el => ({ sp: el.querySelector('.who').textContent, text: [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('') }))`)
 
 // ---- checks -----------------------------------------------------------------
 let fails = 0
 const check = (ok, msg) => { if (!ok) fails++; console.log(`${ok ? '  ✓' : '  ✗'} ${msg}`) }
 console.log('Phone mode:')
-check(shownBefore && !shownAfter, `overlay left the screen when the phone connected (on screen before: ${shownBefore}, after: ${shownAfter})`)
+check(onConnect, 'overlay stayed on screen when the phone connected')
+check(!afterGoLive.screen && afterGoLive.phone === false, `"Go live on phone" took the overlay off screen (on screen: ${afterGoLive.screen}, phone says shown: ${afterGoLive.phone})`)
+check(afterShow.screen && afterShow.phone === true, `phone's "Show on desktop" brought it back (on screen: ${afterShow.screen}, phone says shown: ${afterShow.phone})`)
 const phoneDone = phone.text.split('\n').filter(l => l.startsWith('data:') && JSON.parse(l.slice(5)).type === 'done').length
 check(phoneDone >= SCRIPT.length, `phone received every answer (${phoneDone}/${SCRIPT.length})`)
 turns.forEach((t, i) => {

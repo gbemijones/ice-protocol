@@ -49,6 +49,9 @@ function createWindow() {
     // Keeps timers on time while hidden (phone view hides the overlay mid-call).
     webPreferences: { preload: join(__dirname, '../preload/index.js'), backgroundThrottling: false },
   })
+  // The phone's desktop switch follows the overlay, however it was shown or hidden.
+  win.on('show', () => publish({ type: 'desktop', shown: true }))
+  win.on('hide', () => publish({ type: 'desktop', shown: false }))
   win.setContentProtection(true)                     // hidden from screen share / recording
   win.setAlwaysOnTop(true, 'screen-saver')            // above fullscreen Zoom/Meet
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
@@ -167,10 +170,16 @@ app.whenReady().then(() => {
   })
   ipcMain.on('cancel', () => { current?.abort(); current = null })
   ipcMain.handle('extract-cv', (_e, pdfBase64: string) => extractCv(pdfBase64))
-  // A phone that connects takes over: the overlay leaves the screen so an entire-screen
-  // share can't show it. It doesn't come back by itself if the phone drops (a locked
-  // phone would put it on screen mid-share); ⌘⇧H or the menu-bar ❄ brings it back.
-  ipcMain.handle('companion', () => startCompanion(() => win.webContents.send('hotkey', 'answer'), () => win.hide()))
+  // Entire-screen shares capture the overlay, so the user moves it to the phone by hand:
+  // "Go live on phone" here, "Show on desktop" / "Hide from desktop" on the phone.
+  // Nothing moves it on connect or disconnect, so a phone that drops or reconnects
+  // never puts the overlay back on screen mid-share.
+  ipcMain.handle('companion', () => startCompanion({
+    answerNow: () => win.webContents.send('hotkey', 'answer'),
+    desktop: show => (show ? win.showInactive() : win.hide()),
+    phones: n => win.webContents.send('phones', n),
+  }))
+  ipcMain.on('hide-overlay', () => win.hide())
   ipcMain.handle('read-link', (_e, url: string) => readLink(url))
   const sessionsDir = join(app.getPath('userData'), 'sessions')
   ipcMain.handle('end-session', async (_e, input: AnswerInput, save: boolean) => {
