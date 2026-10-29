@@ -146,7 +146,7 @@ export function App() {
       const now = Date.now()
       const phase = turns.current.toggle(now)
       setPhase(phase)
-      window.ice.publishPhase(phase)
+      if (listeningRef.current) window.ice.publishPhase(phase)
       window.ice.sttCut(now)   // split any sentence at the press, and flush what's buffered
       if (phase === 'answer') {
         // Their last words are still being transcribed: give them a moment, then answer.
@@ -186,7 +186,7 @@ export function App() {
     if (listeningRef.current) return
     setError(''); setView('live'); setSilent({ them: false, you: false })
     heard.current = { them: 0, you: 0, start: Date.now() }
-    turns.current.reset(); setPhase('listen'); window.ice.publishPhase('listen')
+    turns.current.reset(); setPhase('listen')
     const c = new Capture()
     try {
       if (!(await window.ice.askMic())) {
@@ -205,6 +205,7 @@ export function App() {
       )
       cap.current = c
       setListening(true)
+      window.ice.publishPhase('listen')   // the phone says "Not listening" until capture really runs
     } catch (e) {
       c.stop()
       window.ice.sttStop()
@@ -224,6 +225,7 @@ export function App() {
     window.ice.sttStop()
     answerer.current.reset()
     setListening(false)
+    window.ice.publishPhase('off')
     setLevels({ them: 0, you: 0 })
   }
 
@@ -245,7 +247,7 @@ export function App() {
                 <img src={phone.qr} alt="QR code for the phone view" width={110} height={110} />
                 <div className="small grow">
                   <b>Phone view</b>
-                  <p className="muted" style={{ margin: '4px 0' }}>Scan with your phone on the same Wi-Fi. Answers stream there too, so you can hide this overlay (⌘⇧H) before sharing your entire screen.</p>
+                  <p className="muted" style={{ margin: '4px 0' }}>Scan with your phone on the same Wi-Fi. When it connects, this overlay leaves your screen so an entire-screen share can't show it. ⌘⇧H brings it back.</p>
                   <code className="url">{phone.url}</code>
                   <p className="muted" style={{ margin: '4px 0 0' }}>Keep the link private: it shows your transcript and answers.</p>
                 </div>

@@ -15,15 +15,18 @@ export type Event =
   | { type: 'chunk'; id: string; text: string }
   | { type: 'done'; id: string }
   | { type: 'line'; sp: 'Them' | 'You'; text: string }
-  | { type: 'phase'; phase: 'listen' | 'answer' }
+  | { type: 'phase'; phase: 'listen' | 'answer' | 'off' }
 
 const token = randomBytes(4).toString('hex')
 const clients = new Set<ServerResponse>()
 let answer: { id: string; question: string; kind: string; text: string; done: boolean } | null = null
 const lines: { sp: string; text: string }[] = []
-let phase: 'listen' | 'answer' = 'listen'
+let phase: 'listen' | 'answer' | 'off' = 'off'
 let info: { url: string; qr: string } | null = null
 let onAnswerNow: () => void = () => {}
+let onPhone: () => void = () => {}
+
+export const phoneConnected = () => clients.size > 0
 
 export function publish(e: Event) {
   if (e.type === 'answer') answer = { id: e.id, question: e.question, kind: e.kind, text: '', done: false }
@@ -42,8 +45,10 @@ function lanIp(): string {
   return '127.0.0.1'
 }
 
-export async function startCompanion(answerNow: () => void): Promise<{ url: string; qr: string; clients: number }> {
+// onConnect runs each time a phone opens the page (the Mac hides its overlay then).
+export async function startCompanion(answerNow: () => void, onConnect: () => void): Promise<{ url: string; qr: string; clients: number }> {
   onAnswerNow = answerNow
+  onPhone = onConnect
   if (!info) {
     const server = createServer((req, res) => {
       const [, t, action] = (req.url ?? '').split('?')[0].split('/')
@@ -54,6 +59,7 @@ export async function startCompanion(answerNow: () => void): Promise<{ url: stri
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
         res.write(`data: ${JSON.stringify({ type: 'snapshot', answer, lines, phase })}\n\n`)
         clients.add(res)
+        onPhone()
         const ping = setInterval(() => res.write(': ping\n\n'), 15000)
         req.on('close', () => { clients.delete(res); clearInterval(ping) })
       } else if (action === 'answer' && req.method === 'POST') {
@@ -126,7 +132,7 @@ const PAGE = `<!doctype html>
   // Same switch as the overlay: listening -> "Answer now", answering -> "Next question".
   function setPhase(p) {
     $('now').textContent = p === 'answer' ? 'Next question' : 'Answer now'
-    $('status').textContent = p === 'answer' ? 'Live · your turn' : 'Live · listening to them'
+    $('status').textContent = p === 'answer' ? 'Live · your turn' : p === 'listen' ? 'Live · listening to them' : 'Not listening · press ⌘⇧L on your Mac'
   }
   function addLine(l) {
     const d = document.createElement('div'); const b = document.createElement('b')

@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { answer, extractCv, notes, solveScreenshot, type AnswerInput } from './claude'
 import { Transcriber } from './deepgram'
-import { publish, startCompanion } from './companion'
+import { phoneConnected, publish, startCompanion } from './companion'
 import { isEcho } from '../shared/echo'
 
 // macOS < 14.2 has no CoreAudio Tap, which Electron 39+ uses for loopback by default:
@@ -31,7 +31,7 @@ function createTray() {
   tray.setToolTip('The Ice Protocol')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show / hide overlay', accelerator: 'CommandOrControl+Shift+H', click: toggleOverlay },
-    { label: 'Start / pause listening', accelerator: 'CommandOrControl+Shift+L', click: () => { win.showInactive(); toggleListen() } },
+    { label: 'Start / pause listening', accelerator: 'CommandOrControl+Shift+L', click: () => { if (!phoneConnected()) win.showInactive(); toggleListen() } },
     { label: 'Phone view…', click: () => { win.show(); win.webContents.send('hotkey', 'phone') } },
     { type: 'separator' },
     { label: 'Open sessions folder', click: async () => { const d = join(app.getPath('userData'), 'sessions'); await mkdir(d, { recursive: true }); shell.openPath(d) } },
@@ -46,7 +46,8 @@ function createWindow() {
     width: 460, height: 640, x: width - 480, y: 40,
     transparent: true, frame: false, hasShadow: false,
     alwaysOnTop: true, skipTaskbar: true, resizable: true,
-    webPreferences: { preload: join(__dirname, '../preload/index.js') },
+    // Keeps timers on time while hidden (phone view hides the overlay mid-call).
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), backgroundThrottling: false },
   })
   win.setContentProtection(true)                     // hidden from screen share / recording
   win.setAlwaysOnTop(true, 'screen-saver')            // above fullscreen Zoom/Meet
@@ -151,7 +152,7 @@ app.whenReady().then(() => {
     })
   })
   ipcMain.on('publish-line', (_e, sp: 'Them' | 'You', text: string) => publish({ type: 'line', sp, text }))
-  ipcMain.on('publish-phase', (_e, phase: 'listen' | 'answer') => publish({ type: 'phase', phase }))
+  ipcMain.on('publish-phase', (_e, phase: 'listen' | 'answer' | 'off') => publish({ type: 'phase', phase }))
   ipcMain.on('stt:audio', (_e, pcm: ArrayBuffer) => stt?.send(pcm))
   ipcMain.on('stt:cut', (_e, at: number) => stt?.cut(at))
   ipcMain.on('stt:stop', () => { stt?.stop(); stt = null })
@@ -166,7 +167,10 @@ app.whenReady().then(() => {
   })
   ipcMain.on('cancel', () => { current?.abort(); current = null })
   ipcMain.handle('extract-cv', (_e, pdfBase64: string) => extractCv(pdfBase64))
-  ipcMain.handle('companion', () => startCompanion(() => win.webContents.send('hotkey', 'answer')))
+  // A phone that connects takes over: the overlay leaves the screen so an entire-screen
+  // share can't show it. It doesn't come back by itself if the phone drops (a locked
+  // phone would put it on screen mid-share); ⌘⇧H or the menu-bar ❄ brings it back.
+  ipcMain.handle('companion', () => startCompanion(() => win.webContents.send('hotkey', 'answer'), () => win.hide()))
   ipcMain.handle('read-link', (_e, url: string) => readLink(url))
   const sessionsDir = join(app.getPath('userData'), 'sessions')
   ipcMain.handle('end-session', async (_e, input: AnswerInput, save: boolean) => {

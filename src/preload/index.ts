@@ -16,7 +16,7 @@ const api = {
 
   askMic: (): Promise<boolean> => ipcRenderer.invoke('ask-mic'),
   publishLine: (sp: Speaker, text: string) => ipcRenderer.send('publish-line', sp, text),
-  publishPhase: (phase: 'listen' | 'answer') => ipcRenderer.send('publish-phase', phase),
+  publishPhase: (phase: 'listen' | 'answer' | 'off') => ipcRenderer.send('publish-phase', phase),
   sttStart: (language: string) => ipcRenderer.send('stt:start', language),
   sttAudio: (pcm: ArrayBuffer) => ipcRenderer.send('stt:audio', pcm),
   sttStop: () => ipcRenderer.send('stt:stop'),

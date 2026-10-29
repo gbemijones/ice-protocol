@@ -1,7 +1,8 @@
 // Interview simulator for the manual switch. Plays a scripted interview through
 // the speakers (so the mic hears both voices, like a laptop without headphones),
 // presses the switch the instant each speaker finishes (worst case), then checks
-// every answer and transcript label.
+// every answer and transcript label. Runs in phone mode: a phone client connects
+// first, so the overlay is hidden for the whole call, as in a real screen share.
 //
 //   npm run build && npm run sim
 //
@@ -58,18 +59,35 @@ const js = expr => new Promise(r => {
 })
 const click = text => js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes(${JSON.stringify(text)}))?.click() ?? 'missing'`)
 const say = (voice, text) => execFileSync('say', ['-v', voice, text])
+// macOS's own list of on-screen windows (the page's visibilityState always says "visible"
+// with backgroundThrottling off). The menu-bar ❄ is layer 25; the overlay is the tall one.
+const overlayOnScreen = () => JSON.parse(execFileSync('osascript', ['-l', 'JavaScript', '-e',
+  'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).some(w => w.kCGWindowOwnerName === "Electron" && w.kCGWindowLayer !== 25 && w.kCGWindowBounds.Height > 100))',
+]).toString())
 
-function cleanup() { try { app.kill() } catch {} rmSync(profile, { recursive: true, force: true }) }
-process.on('exit', cleanup)
+process.on('exit', () => app.kill())
+// Electron writes to its profile while quitting: wait for it before removing the profile.
+async function finish(code) {
+  if (app.exitCode === null) await new Promise(r => { app.once('exit', r); app.kill() })
+  rmSync(profile, { recursive: true, force: true })
+  process.exit(code)
+}
 
 // ---- run --------------------------------------------------------------------
 await connect()
 await js(`localStorage.setItem('ice:settings', JSON.stringify({ cv: ${JSON.stringify(CV)}, cvName: 'sim-cv.txt', links: [], mode: 'manual', model: 'claude-haiku-5-5', save: false, language: 'en' })); location.reload()`)
 await sleep(2500)
+// Phone connects before listening starts: the overlay must hide, and capture must still start.
+const shownBefore = overlayOnScreen()
+const phoneUrl = (await js(`window.ice.companion().then(c => c.url)`))
+const phone = { text: '', res: await fetch(`${phoneUrl}/events`) }
+;(async () => { const dec = new TextDecoder(); for await (const b of phone.res.body) phone.text += dec.decode(b) })().catch(() => {})
+await sleep(1000)
+const shownAfter = overlayOnScreen()
 await click('Start listening')
 for (let i = 0; i < 40 && (await js(`document.querySelector('.live .row span')?.title`)) !== 'live'; i++) await sleep(500)
 const err = await js(`document.querySelector('.bad')?.textContent ?? ''`)
-if (err) { console.error('Capture failed:', err); process.exit(1) }
+if (err) { console.error('Capture failed:', err); await finish(1) }
 await sleep(4000)   // capture warm-up: the first second of audio is often lost
 console.log('Listening. Playing the interview…\n')
 
@@ -89,6 +107,10 @@ const lines = await js(`[...document.querySelectorAll('.feed .line:not(.interim)
 // ---- checks -----------------------------------------------------------------
 let fails = 0
 const check = (ok, msg) => { if (!ok) fails++; console.log(`${ok ? '  ✓' : '  ✗'} ${msg}`) }
+console.log('Phone mode:')
+check(shownBefore && !shownAfter, `overlay left the screen when the phone connected (on screen before: ${shownBefore}, after: ${shownAfter})`)
+const phoneDone = phone.text.split('\n').filter(l => l.startsWith('data:') && JSON.parse(l.slice(5)).type === 'done').length
+check(phoneDone >= SCRIPT.length, `phone received every answer (${phoneDone}/${SCRIPT.length})`)
 turns.forEach((t, i) => {
   console.log(`Q${i + 1}: ${t.q}`)
   console.log(`    asked: ${t.got.q || '(none)'}   latency: ${t.got.latency || '-'}`)
@@ -105,4 +127,4 @@ for (const [q, a] of SCRIPT) {
   check(as.length === 1 && as[0] === 'You', `"${a.slice(0, 40)}…" → ${as.join(', ') || 'missing'}`)
 }
 console.log(`\n${fails ? `FAIL: ${fails} check(s) failed` : 'PASS'}`)
-process.exit(fails ? 1 : 0)
+await finish(fails ? 1 : 0)
