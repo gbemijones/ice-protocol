@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { answer, extractCv, notes, solveScreenshot, type AnswerInput } from './claude'
 import { Transcriber } from './deepgram'
 import { publish, startCompanion } from './companion'
+import { isEcho } from '../shared/echo'
 
 // macOS < 14.2 has no CoreAudio Tap, which Electron 39+ uses for loopback by default:
 // the system-audio track arrives 'ended'. Force the ScreenCaptureKit path instead.
@@ -131,9 +132,22 @@ app.whenReady().then(() => {
   ipcMain.handle('ask-mic', () => systemPreferences.askForMediaAccess('microphone'))
   ipcMain.on('stt:start', (_e, language: string) => {
     stt?.stop()
+    // What "Them" said in the last 6 s (finals + the live interim), to spot mic echo.
+    let them: { t: string; at: number }[] = []
+    let themInterim = ''
+    const recentThem = () => { const cut = Date.now() - 6000; them = them.filter(x => x.at > cut); return [...them.map(x => x.t), themInterim] }
     stt = new Transcriber(import.meta.env.MAIN_VITE_DEEPGRAM_API_KEY ?? '', language, {
-      interim: (sp, t) => win.webContents.send('stt:interim', sp, t),
-      final: (sp, t) => { win.webContents.send('stt:final', sp, t, Date.now()); publish({ type: 'line', sp, text: t }) },
+      interim: (sp, t) => {
+        if (sp === 'Them') themInterim = t
+        else if (isEcho(t, recentThem())) return
+        win.webContents.send('stt:interim', sp, t)
+      },
+      final: (sp, t) => {
+        if (sp === 'Them') { them.push({ t, at: Date.now() }); themInterim = '' }
+        else if (isEcho(t, recentThem())) { win.webContents.send('stt:interim', sp, ''); return }
+        win.webContents.send('stt:final', sp, t, Date.now())
+        publish({ type: 'line', sp, text: t })
+      },
       status: (s, d) => win.webContents.send('stt:status', s, d),
     })
   })
